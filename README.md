@@ -1,21 +1,24 @@
-# Cross-Object Decoder Attention, Maxprob Assembly, and Agreement-Gated TTA for Interactive 3D Biomedical Segmentation
+# Decoder Attention, MaxProb Assembly, and Agreement-Gated TTA for Interactive 3D Biomedical Segmentation
 
 **CVPR 2026 Workshop on Foundation Models for Medical Vision — Interactive Track**
 
 Team: sjtu426439
 
+Paper: [OpenReview](https://openreview.net/forum?id=jQfiR5mGHE)
+
 ## Method Overview
 
-Our approach builds on [nnInteractive](https://github.com/MIC-DKFZ/nnInteractive) with three key innovations:
+Our approach builds on [nnInteractive](https://github.com/MIC-DKFZ/nnInteractive) with three lightweight extensions:
 
-### 1. Cross-Object Decoder Attention
-A lightweight attention module injected at the first decoder stage (24³ resolution) that enables cross-object context sharing for click-only (no bounding box) multi-target cases. The module learns to disambiguate overlapping targets by attending to all objects' click positions and types simultaneously.
+### 1. Decoder Attention with LoRA
+A lightweight decoder-side adapter for click-only (no bounding box) localization, inserted at the first decoder stage (24³ resolution). For each target, it converts the current target's clicks and the other targets' clicks into sparse tokens that interact with decoder features. Controlled ablations in the paper show that removing the other-target tokens preserves nearly all of the gain, so the improvement mainly comes from the current target's own click tokens.
 
-- Trained on a balanced 310-case subset (competitor/non-competitor 1:1)
+- The pretrained nnInteractive backbone stays frozen; only the adapter and rank-4 LoRA on decoder stages 2–3 are trained (~2.7M parameters)
+- Trained on 1,065 multi-object files from 29 datasets (`data/splits/v9_train.json`)
 - Bypassed for bounding-box cases to avoid distribution shift
 - ~32MB checkpoint, negligible inference overhead
 
-### 2. Maxprob Assembly with Safety Net
+### 2. MaxProb Assembly with Safety Net
 Multi-object overlap conflicts are resolved by comparing per-object foreground probabilities (raw maxprob) rather than sequential overwriting (last-wins). A safety net guarantees every prompted object retains at least 5 voxels, preventing empty predictions.
 
 ### 3. Round-Aware Test-Time Augmentation
@@ -23,21 +26,29 @@ Flip-based TTA (axis 2) is applied **only at the final interaction round (R5)** 
 
 ## Results
 
-### 176-case Validation (DSC)
-| Variant | DSC AUC | Final DSC | vs baseline |
-|---------|---------|-----------|-------------|
-| baseline (last-wins) | 3.110 | 0.806 | — |
-| + maxprob assembly | 3.151 | 0.814 | +0.041 |
-| + v9 attention | 3.147 | 0.813 | +0.037 |
-| **+ all (Docker)** | **3.161** | **0.812** | **+0.051** |
+All numbers below are from the paper.
 
-### 10-case Validation (DSC + NSD)
-| Variant | DSC AUC | NSD AUC | dDSC | dNSD |
-|---------|---------|---------|------|------|
-| baseline (last-wins) | 3.289 | 3.322 | — | — |
-| **Full pipeline** | **3.337** | **3.395** | **+0.048** | **+0.073** |
+### 176-case broad validation set
+| Variant | DSC AUC | NSD AUC | Final DSC | vs baseline |
+|---------|---------|---------|-----------|-------------|
+| Baseline (last-wins) | 3.110 | 3.247 | 0.806 | — |
+| + MaxProb | 3.151 | 3.279 | 0.814 | +0.041 |
+| + Attention | 3.147 | 3.276 | 0.813 | +0.037 |
+| **+ TTA (deployed)** | **3.147** | **3.276** | **0.814** | **+0.037** |
 
-NSD improvement (+0.073) is 1.5x larger than DSC improvement (+0.048), indicating better surface precision.
+Decoder attention is bypassed for the 144 bounding-box cases in this set; its click-only effect is measured on the no-box set below.
+
+### 90-case no-box set (click-only evaluation)
+| Variant | DSC AUC | NSD AUC |
+|---------|---------|---------|
+| MaxProb | 2.640 | 3.165 |
+| **+ Decoder attention** | **2.691** | **3.227** |
+
+### Final leaderboard (organizer-provided)
+| Method | DSC AUC | NSD AUC | Final DSC | Final NSD |
+|--------|---------|---------|-----------|-----------|
+| nnInteractive baseline | 3.296 | 3.449 | 0.854 | 0.902 |
+| **Ours (sjtu426439)** | **3.300** | **3.454** | **0.856** | **0.904** |
 
 ## Repository Structure
 
@@ -46,7 +57,7 @@ NSD improvement (+0.073) is 1.5x larger than DSC improvement (+0.048), indicatin
 ├── docker/                  # Docker submission files
 │   ├── predict.py           # Main inference script (maxprob + v9 + TTA)
 │   ├── predict.sh           # Docker entrypoint
-│   ├── attention_inference.py  # Cross-object decoder attention integration
+│   ├── attention_inference.py  # Decoder attention integration
 │   ├── Dockerfile           # Docker build file
 │   ├── build_docker.sh      # Build script
 │   └── prepare_jit_model.py # JIT model tracing for faster loading
@@ -98,15 +109,17 @@ docker container run --gpus "device=0" -m 32G --name sjtu439426 --rm \
 ## Training
 
 ### Decoder Attention (v9)
-```bash
-# 1. Generate balanced training split
-python scripts/build_v9_train_split.py
+The training split is provided in `data/splits/v9_train.json` (built by `scripts/build_v9_train_split.py`).
 
-# 2. Train attention module (~2 epochs on 310 cases)
-python training/trainer.py \
-  --config v9_no_scale \
+```bash
+# Settings of the submitted checkpoint: 3 epochs (~29 h on one RTX 3090),
+# constant LR 3e-4 for attention and 3e-5 for LoRA (lora_lr_scale 0.1)
+python -m training.run_decoder_attn \
+  --data_root /path/to/3D_train_npz_all \
   --train_json data/splits/v9_train.json \
-  --epochs 3 --lr 1e-4
+  --epochs 3 --lr 3e-4 \
+  --lora_rank 4 --num_layers 2 --use_voxel_gate \
+  --assembly maxprob --gpu 0
 ```
 
 ### Evaluation

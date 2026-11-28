@@ -89,7 +89,7 @@ Decoder attention is bypassed for the 144 bounding-box cases in this set; its cl
 
 ## Docker Submission
 
-**Prebuilt image (with trained weights):** [Download from Google Drive](https://drive.google.com/drive/folders/1TEcBE359PwrWiwHO-Pfth4GLrlcoaDwl?usp=drive_link) — load it with `docker load` to reproduce the official results directly, without building or retraining.
+**Prebuilt image (with trained weights):** [Hugging Face](https://huggingface.co/vv-lv/cvpr2026-fmv-interactive-sjtu426439) (mirror: [Google Drive](https://drive.google.com/drive/folders/1TEcBE359PwrWiwHO-Pfth4GLrlcoaDwl?usp=drive_link)) — load it with `docker load` to reproduce the official results directly, without building or retraining.
 
 Build and export:
 ```bash
